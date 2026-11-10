@@ -18,6 +18,7 @@ import { ComprasPage } from './ComprasPage';
 import { VentasPage } from './VentasPage';
 import { PrenezPage } from './PrenezPage';
 import { NdviPage } from './NdviPage';
+import { TareasPage } from './TareasPage';
 import { BillingAdminPage } from './BillingAdminPage';
 
 // (Antes había acá un array literal TACTOS_GVA con 7 rodeos de Ganaderas
@@ -421,16 +422,18 @@ export function Dashboard() {
             onChange={setModulo}
             enabledModules={modulosDashboard}
           />
-          <CampaniaOperativaBar
-            campanias={campaniasOperativas}
-            seleccionada={campaniaSeleccionada}
-            onChange={setCampaniaId}
-          />
+          {modulo !== 'tareas' && (
+            <CampaniaOperativaBar
+              campanias={campaniasOperativas}
+              seleccionada={campaniaSeleccionada}
+              onChange={setCampaniaId}
+            />
+          )}
         </>
       )}
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {data && lastUpdatedAt && (
+        {data && lastUpdatedAt && modulo !== 'tareas' && (
           <div className="flex flex-wrap items-center justify-end gap-3 text-xs text-asfion-muted">
             {loading && !offline && (
               <span className="font-semibold text-asfion-orange">Actualizando datos…</span>
@@ -571,6 +574,16 @@ export function Dashboard() {
             {modulosDashboard.includes('ndvi') && (
               <ModulePane active={modulo === 'ndvi'}>
                 <NdviPage key={campaniaSeleccionada.id} mediciones={scoped.ndvi} campos={d.campos.map(c => c.nombre)} />
+              </ModulePane>
+            )}
+            {modulosDashboard.includes('tareas') && (
+              <ModulePane active={modulo === 'tareas'}>
+                <TareasPage
+                  active={modulo === 'tareas'}
+                  clienteId={dataClienteId}
+                  userEmail={user?.email ?? ''}
+                  isSuperAdmin={showAdmin}
+                />
               </ModulePane>
             )}
           </>

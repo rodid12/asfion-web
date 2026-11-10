@@ -10,7 +10,7 @@ import { clsx } from 'clsx';
 // "Entradas") — no aparece más como tab principal. Ventas es un módulo
 // nuevo separado de Compras (compras = entradas de hacienda al sistema,
 // ventas = salidas / cabezas vendidas a frigorífico u otro productor).
-export type ModuleKey = 'pariciones' | 'lluvias' | 'mortandad' | 'pastoreo' | 'compras' | 'ventas' | 'prenez' | 'ndvi';
+export type ModuleKey = 'pariciones' | 'lluvias' | 'mortandad' | 'pastoreo' | 'compras' | 'ventas' | 'prenez' | 'ndvi' | 'tareas';
 
 interface Props {
   active: ModuleKey;
@@ -32,6 +32,7 @@ const TABS: { key: ModuleKey; label: string; disabled?: boolean }[] = [
   { key: 'compras',    label: 'Compras'    },
   { key: 'ventas',     label: 'Ventas'     },
   { key: 'prenez',     label: 'Preñez'     },
+  { key: 'tareas',     label: 'Tareas'     },
 ];
 
 const CORE_MODULES = [

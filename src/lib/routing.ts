@@ -19,6 +19,7 @@
 //   /compras      → módulos, Compras
 //   /ventas       → módulos, Ventas
 //   /prenez       → módulos, Preñez
+//   /tareas       → módulos, Asignación y seguimiento de tareas
 //   /billing      → vista de cobranzas (solo super-admin)
 //
 // Cualquier otro path desconocido → 'pariciones' como fallback.
@@ -41,6 +42,7 @@ const MODULE_PATHS: Record<ModuleKey, string> = {
   compras:    '/compras',
   ventas:     '/ventas',
   prenez:     '/prenez',
+  tareas:     '/tareas',
 };
 
 const PATH_TO_MODULE: Record<string, ModuleKey> = {
@@ -53,6 +55,7 @@ const PATH_TO_MODULE: Record<string, ModuleKey> = {
   '/compras':     'compras',
   '/ventas':      'ventas',
   '/prenez':      'prenez',
+  '/tareas':      'tareas',
 };
 
 /** Lee la URL actual del browser y devuelve la vista + módulo activo. */

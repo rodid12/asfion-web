@@ -16,9 +16,14 @@ const files = {
   auth: new URL('../src/lib/auth.tsx', import.meta.url),
   packageJson: new URL('../package.json', import.meta.url),
   supabaseData: new URL('../src/data/supabase.ts', import.meta.url),
+  tareas: new URL('../src/pages/TareasPage.tsx', import.meta.url),
+  tareasData: new URL('../src/data/tareas.ts', import.meta.url),
+  moduleTabs: new URL('../src/components/ModuleTabs.tsx', import.meta.url),
+  routing: new URL('../src/lib/routing.ts', import.meta.url),
+  clientModules: new URL('../src/data/clientModules.ts', import.meta.url),
 };
 
-const [pariciones, dashboard, data, cache, main, vite, mortandad, kpis, workbook, mermas, filtros, filterBar, auth, packageJson, supabaseData] = await Promise.all(
+const [pariciones, dashboard, data, cache, main, vite, mortandad, kpis, workbook, mermas, filtros, filterBar, auth, packageJson, supabaseData, tareas, tareasData, moduleTabs, routing, clientModules] = await Promise.all(
   Object.values(files).map(file => readFile(file, 'utf8')),
 );
 
@@ -134,6 +139,31 @@ const checks = [
       !/select\([^)]*count:\s*['"]exact['"]/.test(supabaseData),
     message: 'La paginación volvió a pedir un conteo exacto y puede agotar el timeout de Supabase.',
   },
+  {
+    ok: /key: ['"]tareas['"]/.test(moduleTabs) &&
+      /tareas:\s*['"]\/tareas['"]/.test(routing) &&
+      /['"]tareas['"]/.test(clientModules) &&
+      /ModulePane active=\{modulo === ['"]tareas['"]\}/.test(dashboard) &&
+      /modulo !== ['"]tareas['"]/.test(dashboard),
+    message: 'El módulo exclusivo de Tareas dejó de estar disponible o volvió a depender de una campaña ganadera.',
+  },
+  {
+    ok: /fetchPerfilTareas/.test(tareas) &&
+      /isSuperAdmin \|\| perfil\?\.rol === ['"]administrador['"]/.test(tareas) &&
+      /operarioFiltro/.test(tareas) && /estadoFiltro/.test(tareas) && /fechaExacta/.test(tareas) &&
+      /completadas \/ filtradas\.length/.test(tareas) && /Cumplimiento/.test(tareas) && /subscribeTareas/.test(tareas) &&
+      !/addEventListener\(['"]focus['"]/.test(tareas) &&
+      !/visibilitychange/.test(tareas),
+    message: 'Tareas perdió roles, filtros, métricas o volvió a recargar al recuperar foco.',
+  },
+  {
+    ok: /rpc\(['"]guardar_tarea_admin['"]/.test(tareasData) &&
+      /rpc\(['"]informar_tarea['"]/.test(tareasData) &&
+      /rpc\(['"]eliminar_tarea_admin['"]/.test(tareasData) &&
+      /from\(['"]tareas_historial['"]/.test(tareasData) &&
+      /postgres_changes/.test(tareasData),
+    message: 'Tareas dejó de usar las RPCs auditadas o perdió historial/actualización en tiempo real.',
+  },
 ];
 
 const failed = checks.filter(check => !check.ok);
@@ -142,4 +172,4 @@ if (failed.length > 0) {
   process.exit(1);
 }
 
-console.log('✓ Regresiones críticas verificadas: stock oficial, aislamiento, cache, actualización y PWA.');
+console.log('✓ Regresiones críticas verificadas: stock oficial, aislamiento, cache, actualización, PWA y tareas.');

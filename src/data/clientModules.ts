@@ -13,6 +13,7 @@ const VALID_MODULES = new Set<string>([
   ...DEFAULT_CLIENT_MODULES,
   'prenez',
   'ndvi',
+  'tareas',
 ]);
 
 /**

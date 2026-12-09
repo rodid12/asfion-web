@@ -9,6 +9,8 @@ export interface Tarea {
   clienteId: string;
   fecha: string;
   asignadoEmail: string;
+  realizadaPorId?: string;
+  realizadaPorNombre?: string;
   descripcion: string;
   estado: TareaEstado;
   observacionesAdmin: string | null;
@@ -26,6 +28,12 @@ export interface TareaUsuario {
   rol: TareaRol;
 }
 
+export interface TareaPersonal {
+  id: string;
+  nombre: string;
+  campo_id: string;
+}
+
 export interface TareaHistorial {
   id: number;
   tareaId: string;
@@ -41,6 +49,8 @@ interface TareaRow {
   cliente_id: string;
   fecha: string;
   asignado_email: string;
+  realizada_por_personal_id?: string | null;
+  realizada_por_nombre?: string | null;
   descripcion: string;
   estado: TareaEstado;
   observaciones_admin: string | null;
@@ -65,6 +75,8 @@ function mapTarea(row: TareaRow): Tarea {
     clienteId: row.cliente_id,
     fecha: row.fecha,
     asignadoEmail: row.asignado_email,
+    realizadaPorId: row.realizada_por_personal_id ?? undefined,
+    realizadaPorNombre: row.realizada_por_nombre ?? undefined,
     descripcion: row.descripcion,
     estado: row.estado,
     observacionesAdmin: row.observaciones_admin,
@@ -99,7 +111,7 @@ export async function fetchTareas(clienteId?: string): Promise<Tarea[]> {
   scope(clienteId);
   let query = supabase
     .from('tareas')
-    .select('id, cliente_id, fecha, asignado_email, descripcion, estado, observaciones_admin, observaciones_operario, asignada_por, respondida_at, created_at, updated_at')
+    .select('*')
     .is('deleted_at', null);
   if (clienteId) query = query.eq('cliente_id', clienteId);
   const { data, error } = await query.order('fecha', { ascending: false }).order('created_at', { ascending: false });
@@ -126,18 +138,33 @@ export interface GuardarTareaInput {
   descripcion: string;
   estado: TareaEstado;
   observacionesAdmin: string;
+  realizadaPorId?: string | null;
+}
+
+export async function fetchPersonalTareas(clienteId?: string): Promise<TareaPersonal[]> {
+  scope(clienteId);
+  const { data, error } = await supabase.from('tareas_personal')
+    .select('id, nombre, campo_id').eq('cliente_id', 'estancia-carahuasi').eq('activo', true).order('nombre');
+  if (error?.code === 'PGRST205' || error?.code === '42P01') return [];
+  if (error) throw new Error(error.message);
+  return (data ?? []) as TareaPersonal[];
 }
 
 export async function guardarTareaAdmin(input: GuardarTareaInput, clienteId?: string): Promise<void> {
   scope(clienteId);
-  const { error } = await supabase.rpc('guardar_tarea_admin', {
+  const params = {
     p_id: input.id,
     p_fecha: input.fecha,
     p_asignado_email: normalizeEmail(input.asignadoEmail),
     p_descripcion: input.descripcion.trim(),
     p_estado: input.estado,
     p_observaciones_admin: input.observacionesAdmin.trim(),
-  });
+  };
+  const { error } = input.realizadaPorId === undefined
+    ? await supabase.rpc('guardar_tarea_admin', params)
+    : await supabase.rpc('guardar_tarea_admin_con_personal', {
+      ...params, p_realizada_por_personal_id: input.realizadaPorId,
+    });
   if (error) throw new Error(error.message);
 }
 

@@ -18,6 +18,7 @@ import {
   eliminarTareaAdmin,
   fetchHistorialTarea,
   fetchOperariosTareas,
+  fetchPersonalTareas,
   fetchPerfilTareas,
   fetchTareas,
   guardarTareaAdmin,
@@ -27,6 +28,7 @@ import {
   type Tarea,
   type TareaEstado,
   type TareaHistorial,
+  type TareaPersonal,
   type TareaUsuario,
 } from '@/data/tareas';
 
@@ -41,6 +43,10 @@ type Periodo = 'hoy' | 'fecha' | '7d' | '30d' | 'todo';
 type EstadoFiltro = 'todos' | TareaEstado;
 
 const INPUT_CLS = 'w-full rounded-xl border border-asfion-borderSoft bg-white px-3 py-2.5 text-sm text-asfion-navyDeep outline-none transition focus:border-asfion-orange focus:ring-2 focus:ring-asfion-orange/15';
+const CAMPOS_PERSONAL = [
+  { id: 'campo-estancia-carahuasi-carahuasi', nombre: 'Carahuasi' },
+  { id: 'campo-estancia-carahuasi-la-poblacion', nombre: 'La Población' },
+];
 
 export function TareasPage({ active, clienteId, userEmail, isSuperAdmin }: Props) {
   const [tareas, setTareas] = useState<Tarea[]>([]);
@@ -228,7 +234,10 @@ export function TareasPage({ active, clienteId, userEmail, isSuperAdmin }: Props
                     <tr key={tarea.id} onClick={() => setTareaModal(tarea)} className="cursor-pointer border-b border-asfion-borderSoft/70 transition last:border-0 hover:bg-asfion-orangeSoft/15">
                       <td className="whitespace-nowrap px-5 py-4 font-semibold text-asfion-navy">{formatDate(tarea.fecha)}</td>
                       {esAdmin && <td className="px-4 py-4 text-asfion-navyDeep">{nombres.get(tarea.asignadoEmail) ?? tarea.asignadoEmail}</td>}
-                      <td className="max-w-[360px] px-4 py-4 font-semibold text-asfion-navyDeep"><span className="line-clamp-2">{tarea.descripcion}</span></td>
+                      <td className="max-w-[360px] px-4 py-4 font-semibold text-asfion-navyDeep">
+                        <span className="line-clamp-2">{tarea.descripcion}</span>
+                        {tarea.realizadaPorNombre && <span className="block text-xs text-asfion-muted">Realizada por: {tarea.realizadaPorNombre}</span>}
+                      </td>
                       <td className="px-4 py-4"><EstadoBadge estado={tarea.estado} /></td>
                       <td className="max-w-[260px] px-4 py-4 text-asfion-muted"><span className="line-clamp-2">{tarea.observacionesOperario || tarea.observacionesAdmin || '—'}</span></td>
                       <td className="whitespace-nowrap px-5 py-4 text-xs text-asfion-muted">{formatDateTime(tarea.respondidaAt ?? tarea.updatedAt)}</td>
@@ -245,6 +254,7 @@ export function TareasPage({ active, clienteId, userEmail, isSuperAdmin }: Props
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-asfion-muted">{formatDate(tarea.fecha)}{esAdmin ? ` · ${nombres.get(tarea.asignadoEmail) ?? tarea.asignadoEmail}` : ''}</p>
                       <p className="mt-1 font-bold text-asfion-navyDeep">{tarea.descripcion}</p>
+                      {tarea.realizadaPorNombre && <p className="mt-1 text-xs text-asfion-muted">Realizada por: {tarea.realizadaPorNombre}</p>}
                     </div>
                     <EstadoBadge estado={tarea.estado} />
                   </div>
@@ -287,6 +297,10 @@ function TareaModal({
 }) {
   const [fecha, setFecha] = useState(tarea?.fecha ?? todayIso());
   const [asignadoEmail, setAsignadoEmail] = useState(tarea?.asignadoEmail ?? operarios[0]?.email ?? '');
+  const [personal, setPersonal] = useState<TareaPersonal[]>([]);
+  const [personalError, setPersonalError] = useState(false);
+  const [realizadaPorId, setRealizadaPorId] = useState<string | null | undefined>(undefined);
+  const realizadorActual = (realizadaPorId === undefined ? tarea?.realizadaPorId : realizadaPorId) ?? '';
   const [descripcion, setDescripcion] = useState(tarea?.descripcion ?? '');
   const [estadoAdmin, setEstadoAdmin] = useState<TareaEstado>(tarea?.estado ?? 'pendiente');
   const [observacionesAdmin, setObservacionesAdmin] = useState(tarea?.observacionesAdmin ?? '');
@@ -302,6 +316,16 @@ function TareaModal({
     if (!esAdmin || !tarea) return;
     fetchHistorialTarea(tarea.id, clienteId).then(setHistorial).catch(() => setHistorial([]));
   }, [clienteId, esAdmin, tarea]);
+
+  useEffect(() => {
+    if (!esAdmin) return;
+    let active = true;
+    setPersonalError(false);
+    void fetchPersonalTareas(clienteId)
+      .then(personas => { if (active) setPersonal(personas); })
+      .catch(() => { if (active) setPersonalError(true); });
+    return () => { active = false; };
+  }, [clienteId, esAdmin]);
 
   const guardarAdmin = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -319,6 +343,7 @@ function TareaModal({
         descripcion,
         estado: estadoAdmin,
         observacionesAdmin,
+        ...(realizadaPorId !== undefined ? { realizadaPorId } : {}),
       };
       await guardarTareaAdmin(input, clienteId);
       await onSaved();
@@ -378,7 +403,7 @@ function TareaModal({
               <Field label="Fecha">
                 <input type="date" value={fecha} onChange={e => setFecha(e.target.value)} className={INPUT_CLS} required />
               </Field>
-              <Field label="Operario">
+              <Field label="Encargado asignado">
                 <select value={asignadoEmail} onChange={e => setAsignadoEmail(e.target.value)} className={INPUT_CLS} required>
                   <option value="" disabled>Seleccionar operario</option>
                   {operarios.map(operario => <option key={operario.email} value={operario.email}>{displayUser(operario)}</option>)}
@@ -400,6 +425,26 @@ function TareaModal({
                 <textarea rows={3} value={observacionesAdmin} onChange={e => setObservacionesAdmin(e.target.value)} className={INPUT_CLS} placeholder="Opcional" />
               </Field>
             </div>
+
+            {(personal.length > 0 || tarea?.realizadaPorNombre || personalError) && (
+              <Field label="Realizada por (opcional)">
+                <select value={realizadorActual} onChange={e => setRealizadaPorId(e.target.value || (tarea?.realizadaPorId ? null : undefined))} className={INPUT_CLS}>
+                  <option value="">Sin indicar</option>
+                  {tarea?.realizadaPorId && !personal.some(p => p.id === tarea.realizadaPorId) && (
+                    <option value={tarea.realizadaPorId} disabled>{tarea.realizadaPorNombre}</option>
+                  )}
+                  {CAMPOS_PERSONAL.map(campo => {
+                    const personas = personal.filter(p => p.campo_id === campo.id);
+                    return personas.length ? <optgroup key={campo.id} label={campo.nombre}>
+                      {personas.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                    </optgroup> : null;
+                  })}
+                </select>
+                <p className="mt-1 text-xs text-asfion-muted">{personalError
+                  ? 'No pudimos cargar la nómina. Podés guardar sin cambiar este dato.'
+                  : 'Registra quién hizo el trabajo, sin darle acceso a la app.'}</p>
+              </Field>
+            )}
 
             {tarea?.observacionesOperario && (
               <div className="rounded-xl border border-asfion-orange/25 bg-asfion-orangeSoft/25 p-4">
@@ -437,6 +482,7 @@ function TareaModal({
             <div className="rounded-xl border border-asfion-borderSoft bg-asfion-bg/40 p-4">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-asfion-muted"><CalendarDaysIcon size={14} /> {formatDate(tarea.fecha)}</div>
               <p className="mt-3 text-base font-bold leading-relaxed text-asfion-navyDeep">{tarea.descripcion}</p>
+              {tarea.realizadaPorNombre && <p className="mt-2 text-sm text-asfion-muted">Realizada por: {tarea.realizadaPorNombre}</p>}
               {tarea.observacionesAdmin && <p className="mt-3 text-sm text-asfion-muted"><strong>Indicaciones:</strong> {tarea.observacionesAdmin}</p>}
             </div>
             <Field label="Resultado">

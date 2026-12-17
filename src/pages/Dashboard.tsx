@@ -46,16 +46,18 @@ import {
 type View = 'modules' | 'billing' | 'admin';
 
 export function Dashboard() {
-  const { user, signOut, clientesLecturaDashboard } = useAuth();
+  const { user, signOut, clientesLecturaDashboard, clientesAdminAsignados } = useAuth();
   const lecturaLimitada = clientesLecturaDashboard.length > 0;
+  const adminAsignado = clientesAdminAsignados.length > 0;
+  const alcanceAsignado = lecturaLimitada || adminAsignado;
   // El claim sirve como namespace para usuarios normales. Los super-admins
   // eligen un tenant explícito más abajo; jamás consultan todos a la vez.
   const clienteClaim = String(
     user?.app_metadata?.cliente_id ?? user?.user_metadata?.cliente_id ?? 'sin-cliente',
   );
-  const adminStatus = useSuperAdminStatus(lecturaLimitada ? null : user?.email);
-  const showAdmin = !lecturaLimitada && adminStatus === true;
-  const puedeElegirCliente = showAdmin || lecturaLimitada;
+  const adminStatus = useSuperAdminStatus(alcanceAsignado ? null : user?.email);
+  const showAdmin = !alcanceAsignado && adminStatus === true;
+  const puedeElegirCliente = showAdmin || alcanceAsignado;
   const [clientesDisponibles, setClientesDisponibles] = useState<ClienteLecturaDashboard[]>([]);
   const [clienteSeleccionadoId, setClienteSeleccionadoId] = useState<string | null>(null);
   const [clientesLoading, setClientesLoading] = useState(false);
@@ -82,8 +84,8 @@ export function Dashboard() {
     setClientesLoading(true);
     setClientesError(null);
 
-    const asignados = lecturaLimitada
-      ? Promise.resolve(clientesLecturaDashboard)
+    const asignados = alcanceAsignado
+      ? Promise.resolve(adminAsignado ? clientesAdminAsignados : clientesLecturaDashboard)
       : adminListClientes().then(clientes => clientes.map(c => ({
         id: c.id, nombre: c.nombre, modulos_habilitados: c.modulos_habilitados ?? ['pariciones'],
       })));
@@ -115,13 +117,13 @@ export function Dashboard() {
       });
 
     return () => { cancelado = true; };
-  }, [adminStatus, clienteClaim, clientesNonce, user?.email, puedeElegirCliente, lecturaLimitada, clientesLecturaDashboard]);
+  }, [adminStatus, clienteClaim, clientesNonce, user?.email, puedeElegirCliente, alcanceAsignado, adminAsignado, clientesLecturaDashboard, clientesAdminAsignados]);
 
   // Para usuarios normales la propia RLS de `clientes` devuelve un único row.
   // Conservamos la última configuración en localStorage para que el dashboard
   // offline no vuelva a mostrar módulos que el cliente ya no tiene habilitados.
   useEffect(() => {
-    if (lecturaLimitada || adminStatus !== false) {
+    if (alcanceAsignado || adminStatus !== false) {
       setModulosUsuario(null);
       return;
     }
@@ -144,7 +146,7 @@ export function Dashboard() {
       });
 
     return () => { cancelado = true; };
-  }, [adminStatus, user?.email, lecturaLimitada]);
+  }, [adminStatus, user?.email, alcanceAsignado]);
 
   const cambiarCliente = (clienteId: string) => {
     if (!clientesDisponibles.some(cliente => cliente.id === clienteId)) return;
@@ -163,7 +165,7 @@ export function Dashboard() {
     cacheScope,
     dataClienteId,
     dashboardEnabled,
-    !lecturaLimitada,
+    !alcanceAsignado,
   );
   // Recuperar el foco del navegador NO dispara una sincronización. Los datos
   // se consultan al abrir/cambiar cliente o al usar el botón de actualizar.
@@ -173,15 +175,15 @@ export function Dashboard() {
   const initial = parseCurrentPath();
   const [modulo, setModulo] = useState<ModuleKey>(initial.modulo);
   const [viewElegida, setView] = useState<View>(initial.view);
-  const view: View = lecturaLimitada ? 'modules' : viewElegida;
+  const view: View = alcanceAsignado ? 'modules' : viewElegida;
   const modulosConfigurados = useMemo(() => {
     if (puedeElegirCliente) {
       const modulos = clientesDisponibles.find(cliente => cliente.id === clienteSeleccionadoId)
         ?.modulos_habilitados ?? ['pariciones'];
-      return lecturaLimitada ? modulos.filter(m => m !== 'tareas') : modulos;
+      return alcanceAsignado ? modulos.filter(m => m !== 'tareas') : modulos;
     }
     return modulosUsuario ?? [...DEFAULT_CLIENT_MODULES];
-  }, [clientesDisponibles, clienteSeleccionadoId, modulosUsuario, puedeElegirCliente, lecturaLimitada]);
+  }, [clientesDisponibles, clienteSeleccionadoId, modulosUsuario, puedeElegirCliente, alcanceAsignado]);
   const modulosDashboard = useMemo(() => {
     const mapped = dashboardModulesFor(modulosConfigurados);
     return mapped.length > 0 ? mapped : (['pariciones'] as ModuleKey[]);

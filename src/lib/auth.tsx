@@ -20,6 +20,7 @@ const SIN_CLIENTES_LECTURA: ClienteLecturaDashboard[] = [];
 
 interface AuthState {
   clientesLecturaDashboard: ClienteLecturaDashboard[];
+  clientesAdminAsignados: ClienteLecturaDashboard[];
   user: User | null;
   session: Session | null;
   loading: boolean;
@@ -34,6 +35,8 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [clientesLecturaDashboard, setClientesLecturaDashboard] =
+    useState<ClienteLecturaDashboard[]>(SIN_CLIENTES_LECTURA);
+  const [clientesAdminAsignados, setClientesAdminAsignados] =
     useState<ClienteLecturaDashboard[]>(SIN_CLIENTES_LECTURA);
   const [candidateSession, setCandidateSession] = useState<Session | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -62,6 +65,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) {
           setSession(null);
           setClientesLecturaDashboard(SIN_CLIENTES_LECTURA);
+          setClientesAdminAsignados(SIN_CLIENTES_LECTURA);
           setLoading(false);
         }
         return;
@@ -76,14 +80,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (cancelled) return;
       let clientesLectura = SIN_CLIENTES_LECTURA;
+      let clientesAdmin = SIN_CLIENTES_LECTURA;
       if (!error && !data) {
-        const lectura = await supabase.rpc('dashboard_clientes_lectura');
+        const asignados = await supabase.rpc('clientes_administrados_asignados');
         if (cancelled) return;
-        if (!lectura.error && Array.isArray(lectura.data)) {
-          clientesLectura = lectura.data as ClienteLecturaDashboard[];
+        if (!asignados.error && Array.isArray(asignados.data)) {
+          clientesAdmin = asignados.data as ClienteLecturaDashboard[];
+        }
+        if (!clientesAdmin.length) {
+          const lectura = await supabase.rpc('dashboard_clientes_lectura');
+          if (cancelled) return;
+          if (!lectura.error && Array.isArray(lectura.data)) {
+            clientesLectura = lectura.data as ClienteLecturaDashboard[];
+          }
         }
       }
-      if (error || (!data && !clientesLectura.length)) {
+      if (error || (!data && !clientesLectura.length && !clientesAdmin.length)) {
+        setClientesAdminAsignados(SIN_CLIENTES_LECTURA);
         setClientesLecturaDashboard(SIN_CLIENTES_LECTURA);
         setSession(null);
         setAccessError(`La cuenta ${email} no está autorizada para usar ASFION.`);
@@ -94,6 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setAccessError(null);
       setClientesLecturaDashboard(clientesLectura);
+      setClientesAdminAsignados(clientesAdmin);
       setSession(candidateSession);
       setLoading(false);
     };
@@ -129,6 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const value: AuthState = {
     clientesLecturaDashboard,
+    clientesAdminAsignados,
     user: session?.user ?? null,
     session,
     loading,

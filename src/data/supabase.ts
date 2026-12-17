@@ -76,6 +76,7 @@ async function fetchAllPaginated<T = any>(
   table: string,
   applyOrder: (q: QueryBuilder) => QueryBuilder,
   clienteId?: string,
+  signal?: AbortSignal,
 ): Promise<T[]> {
   // Evitamos `count: 'exact'`: con RLS, Postgres debía evaluar todas las filas
   // antes de devolver la primera página y en algunos teléfonos terminaba en
@@ -91,7 +92,8 @@ async function fetchAllPaginated<T = any>(
     // Un timeout transitorio reintenta la misma página dos veces. Nunca avanza
     // el offset hasta haber recibido la página completa.
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const base = withClienteScope(supabase.from(table).select('*'), clienteId);
+      if (signal?.aborted) throw signal.reason ?? new Error('Consulta cancelada.');
+      const base = conCancelacion(withClienteScope(supabase.from(table).select('*'), clienteId), signal);
       const ordered = applyOrder(base);
       const start = pageIdx * PAGE_SIZE;
       const { data, error } = await ordered.range(start, start + PAGE_SIZE - 1);
@@ -124,6 +126,10 @@ async function fetchAllPaginated<T = any>(
  * fuente de verdad. Nunca filtramos en memoria: ninguna fila de otro cliente
  * debe viajar al browser cuando se está visualizando un tenant concreto.
  */
+function conCancelacion<T extends { abortSignal: (signal: AbortSignal) => T }>(query: T, signal?: AbortSignal): T {
+  return signal ? query.abortSignal(signal) : query;
+}
+
 function withClienteScope<T>(query: T, clienteId?: string): T {
   return clienteId
     ? (query as T & { eq: (column: string, value: string) => T }).eq('cliente_id', clienteId)
@@ -150,12 +156,12 @@ function rowToParicion(r: any): Paricion {
   };
 }
 
-export async function fetchCampos(clienteId?: string): Promise<Campo[]> {
+export async function fetchCampos(clienteId?: string, signal?: AbortSignal): Promise<Campo[]> {
   const query = withClienteScope(
     supabase.from('campos').select('id, nombre, stock_inicial_vacas'),
     clienteId,
   );
-  const { data, error } = await query
+  const { data, error } = await conCancelacion(query, signal)
     .order('nombre');
   if (error) throw new Error(`fetchCampos: ${error.message}`);
   return (data ?? []).map(rowToCampo);
@@ -169,12 +175,12 @@ function rowToCampaniaReproductiva(r: any): CampaniaReproductiva {
   return mapRow<CampaniaReproductivaCanonical>(r, CAMPANIA_REPRODUCTIVA_SCHEMA);
 }
 
-export async function fetchCampaniasReproductivas(clienteId?: string): Promise<CampaniaReproductiva[]> {
+export async function fetchCampaniasReproductivas(clienteId?: string, signal?: AbortSignal): Promise<CampaniaReproductiva[]> {
   const query = withClienteScope(
     supabase.from('campanias_reproductivas').select('id, nombre, servicio_anio, fecha_inicio, fecha_fin, activa'),
     clienteId,
   );
-  const { data, error } = await query
+  const { data, error } = await conCancelacion(query, signal)
     .order('activa', { ascending: false })
     .order('fecha_inicio', { ascending: false });
 
@@ -193,12 +199,12 @@ function rowToCampaniaOperativa(r: any): CampaniaOperativa {
   return mapRow<CampaniaOperativaCanonical>(r, CAMPANIA_OPERATIVA_SCHEMA);
 }
 
-export async function fetchCampaniasOperativas(clienteId?: string): Promise<CampaniaOperativa[]> {
+export async function fetchCampaniasOperativas(clienteId?: string, signal?: AbortSignal): Promise<CampaniaOperativa[]> {
   const query = withClienteScope(
     supabase.from('campanias_operativas').select('id, nombre, fecha_inicio, fecha_fin, activa'),
     clienteId,
   );
-  const { data, error } = await query
+  const { data, error } = await conCancelacion(query, signal)
     .order('activa', { ascending: false })
     .order('fecha_inicio', { ascending: false });
 
@@ -217,11 +223,11 @@ export async function fetchCampaniasOperativas(clienteId?: string): Promise<Camp
  * Trae todas las pariciones visibles al usuario logueado, paginadas. RLS
  * filtra usuarios normales; el scope explícito filtra super-administradores.
  */
-export async function fetchPariciones(clienteId?: string): Promise<Paricion[]> {
+export async function fetchPariciones(clienteId?: string, signal?: AbortSignal): Promise<Paricion[]> {
   try {
     const rows = await fetchAllPaginated<any>('pariciones',
       q => q.order('fecha', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToParicion);
   } catch (err: any) {
     throw new Error(`fetchPariciones: ${err?.message ?? err}`);
@@ -242,11 +248,11 @@ function rowToLluvia(r: any): Lluvia {
   );
 }
 
-export async function fetchLluvias(clienteId?: string): Promise<Lluvia[]> {
+export async function fetchLluvias(clienteId?: string, signal?: AbortSignal): Promise<Lluvia[]> {
   try {
     const rows = await fetchAllPaginated<any>('lluvias',
       q => q.order('fecha', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToLluvia);
   } catch (err: any) {
     throw new Error(`fetchLluvias: ${err?.message ?? err}`);
@@ -269,11 +275,11 @@ function rowToMortandad(r: any): Mortandad {
   };
 }
 
-export async function fetchMortandad(clienteId?: string): Promise<Mortandad[]> {
+export async function fetchMortandad(clienteId?: string, signal?: AbortSignal): Promise<Mortandad[]> {
   try {
     const rows = await fetchAllPaginated<any>('mortandad',
       q => q.order('fecha', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToMortandad);
   } catch (err: any) {
     throw new Error(`fetchMortandad: ${err?.message ?? err}`);
@@ -288,11 +294,11 @@ function rowToPastoreo(r: any): Pastoreo {
   return mapRow<Pastoreo>(r, PASTOREO_SCHEMA);
 }
 
-export async function fetchPastoreo(clienteId?: string): Promise<Pastoreo[]> {
+export async function fetchPastoreo(clienteId?: string, signal?: AbortSignal): Promise<Pastoreo[]> {
   try {
     const rows = await fetchAllPaginated<any>('pastoreo',
       q => q.order('fecha_entrada', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToPastoreo);
   } catch (err: any) {
     throw new Error(`fetchPastoreo: ${err?.message ?? err}`);
@@ -381,11 +387,11 @@ function rowToResumenServicio(r: any): ResumenServicio {
   };
 }
 
-export async function fetchResumenServicio(clienteId?: string): Promise<ResumenServicio[]> {
+export async function fetchResumenServicio(clienteId?: string, signal?: AbortSignal): Promise<ResumenServicio[]> {
   try {
     const rows = await fetchAllPaginated<any>('pariciones_resumen_servicio',
       q => q.order('servicio_anio', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToResumenServicio);
   } catch (err: any) {
     if (/relation "pariciones_resumen_servicio" does not exist/i.test(err?.message ?? '')) {
@@ -396,11 +402,11 @@ export async function fetchResumenServicio(clienteId?: string): Promise<ResumenS
   }
 }
 
-export async function fetchPastoreoCiclos(clienteId?: string): Promise<PastoreoCiclo[]> {
+export async function fetchPastoreoCiclos(clienteId?: string, signal?: AbortSignal): Promise<PastoreoCiclo[]> {
   try {
     const rows = await fetchAllPaginated<any>('pastoreo_ciclos',
       q => q.order('fecha_ingreso', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToPastoreoCiclo);
   } catch (err: any) {
     // Fallback graceful si la tabla todavía no existe en la DB del cliente
@@ -422,11 +428,11 @@ function rowToCompra(r: any): Compra {
   return mapRow<Compra>(r, COMPRA_SCHEMA);
 }
 
-export async function fetchCompras(clienteId?: string): Promise<Compra[]> {
+export async function fetchCompras(clienteId?: string, signal?: AbortSignal): Promise<Compra[]> {
   try {
     const rows = await fetchAllPaginated<any>('compras',
       q => q.order('fecha', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToCompra);
   } catch (err: any) {
     throw new Error(`fetchCompras: ${err?.message ?? err}`);
@@ -441,11 +447,11 @@ function rowToVenta(r: any): Venta {
   return mapRow<VentaCanonical>(r, VENTA_SCHEMA);
 }
 
-export async function fetchVentas(clienteId?: string): Promise<Venta[]> {
+export async function fetchVentas(clienteId?: string, signal?: AbortSignal): Promise<Venta[]> {
   try {
     const rows = await fetchAllPaginated<any>('ventas',
       q => q.order('fecha', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToVenta);
   } catch (err: any) {
     const msg = String(err?.message ?? err).toLowerCase();
@@ -468,14 +474,14 @@ function rowToCircuito(r: any): Circuito {
   return mapRow<Circuito>(r, CIRCUITO_SCHEMA);
 }
 
-export async function fetchCircuitos(clienteId?: string): Promise<Circuito[]> {
+export async function fetchCircuitos(clienteId?: string, signal?: AbortSignal): Promise<Circuito[]> {
   // select() explícito (Q1 audit) — antes select('*') traía columnas que no
   // usamos (created_at, updated_at, etc). Ahorra ~30% bytes en transit.
   const query = withClienteScope(
     supabase.from('circuitos').select('id, campo_id, nombre, hectareas'),
     clienteId,
   );
-  const { data, error } = await query
+  const { data, error } = await conCancelacion(query, signal)
     .order('nombre');
   if (error) throw new Error(`fetchCircuitos: ${error.message}`);
   return (data ?? []).map(rowToCircuito);
@@ -525,11 +531,11 @@ function rowToTacto(r: any): Tacto {
   };
 }
 
-export async function fetchTactos(clienteId?: string): Promise<Tacto[]> {
+export async function fetchTactos(clienteId?: string, signal?: AbortSignal): Promise<Tacto[]> {
   try {
     const rows = await fetchAllPaginated<any>('tactos',
       q => q.order('rodeo', { ascending: true }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToTacto);
   } catch (err: any) {
     // La tabla se crea en migration 0012. Si todavía no aplicó, devolvemos
@@ -544,11 +550,11 @@ export async function fetchTactos(clienteId?: string): Promise<Tacto[]> {
   }
 }
 
-export async function fetchNdvi(clienteId?: string): Promise<NdviPastura[]> {
+export async function fetchNdvi(clienteId?: string, signal?: AbortSignal): Promise<NdviPastura[]> {
   try {
     const rows = await fetchAllPaginated<any>('ndvi_pasturas',
       q => q.order('fecha', { ascending: false }).order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToNdvi);
   } catch (err: any) {
     // La tabla recién se crea en migration 0009. Si todavía no aplicó,
@@ -589,14 +595,14 @@ function rowToCorral(r: any): Corral {
   };
 }
 
-export async function fetchCorrales(clienteId?: string): Promise<Corral[]> {
+export async function fetchCorrales(clienteId?: string, signal?: AbortSignal): Promise<Corral[]> {
   try {
     const rows = await fetchAllPaginated<any>('cierre_corrales',
       q => q.order('etapa', { ascending: true })
             .order('categoria', { ascending: true })
             .order('tropa', { ascending: true })
             .order('id', { ascending: true }) as QueryBuilder,
-      clienteId);
+      clienteId, signal);
     return rows.map(rowToCorral);
   } catch (err: any) {
     // Tabla se crea en migration 0029 — si no aplicó, devolvemos array

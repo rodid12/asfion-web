@@ -33,18 +33,25 @@ const checks = [
     message: 'La campaña activa volvió a recalcular el stock desde tactos.',
   },
   {
-    ok: /const CACHE_VERSION = 10/.test(cache),
+    ok: /const CACHE_VERSION = 11/.test(cache),
     message: 'El dashboard puede volver a aceptar un cache anterior a la corrección de stock.',
   },
   {
     ok: /setAdminClienteRequestScope\(clienteId \?\? null\)/.test(data) &&
       /setData\(null\)[\s\S]*loadCache\(cacheScope\)/.test(data) &&
       /const refresh = useCallback/.test(data) &&
-      /revalidacionSilenciosa = nonce > 0 && mismoScope && coincideScope && data !== null/.test(data) &&
-       /revalidacionSilenciosa \|\| !permiteCacheOffline \? null : await loadCache/.test(data) &&
       /data: coincideScope \? data : null/.test(data) &&
-      /const baseline = cached\?\.data \?\? \(permiteCacheOffline && coincideScope \? data : null\)/.test(data),
+      /const baseline = coincideScope \? data : null/.test(data) &&
+      /if \(!baseline && permiteCacheOffline\)/.test(data) &&
+      /cancelled = true;[\s\S]*control\.abort\(\)/.test(data),
     message: 'El cambio de cliente puede volver a mostrar datos del tenant anterior.',
+  },
+  {
+    ok: /FUENTES\.map\(async fuente/.test(data) &&
+      /exitos\.add\(fuente\)[\s\S]*pintar\(\)/.test(data) &&
+      /LIMITE_ACTUALIZACION_MS/.test(data) &&
+      /listo \? children/.test(dashboard),
+    message: 'El tablero podría esperar a todos los módulos o mostrar KPIs sin una respuesta válida.',
   },
   {
     ok: /loading && data && cachedAt && !offline/.test(dashboard) &&
@@ -119,7 +126,7 @@ const checks = [
   },
   {
     ok: /p\.campaniaId === reproductivaSeleccionada\.id/.test(dashboard) &&
-      /ModulePane active=\{modulo === 'mortandad'\}/.test(dashboard) &&
+      /ModulePane \{\.\.\.propsPanel\('mortandad'\)\}/.test(dashboard) &&
       !/window\.addEventListener\('focus'/.test(dashboard) &&
       !/document\.addEventListener\('visibilitychange'/.test(dashboard) &&
       /const configuracionModulosLista/.test(dashboard) &&
@@ -145,7 +152,8 @@ const checks = [
     ok: /key: ['"]tareas['"]/.test(moduleTabs) &&
       /tareas:\s*['"]\/tareas['"]/.test(routing) &&
       /['"]tareas['"]/.test(clientModules) &&
-      /ModulePane active=\{modulo === ['"]tareas['"]\}/.test(dashboard) &&
+      /ModulePane \{\.\.\.propsPanel\('tareas'\)\}/.test(dashboard) &&
+      /tareas:\s*\[\]/.test(dashboard) &&
       /modulo !== ['"]tareas['"]/.test(dashboard),
     message: 'El módulo exclusivo de Tareas dejó de estar disponible o volvió a depender de una campaña ganadera.',
   },

@@ -33,6 +33,7 @@ import {
 } from './supabase';
 import { loadCache, saveCache } from './offlineCache';
 import { setAdminClienteRequestScope } from '@/lib/supabase';
+import { esperarConsultaDashboard } from './dashboardLoadControl';
 
 export interface DashboardData {
   campos: Campo[];
@@ -57,6 +58,8 @@ export interface UseDataResult {
   loading: boolean;
   error: string | null;
   refresh: () => void;
+  fuentesListas: ReadonlySet<keyof DashboardData>;
+  cargaCompleta: boolean;
   /** True si mostramos cache y el navegador confirma que no tiene red. */
   offline: boolean;
   /** Cuándo se guardó el cache que estamos mostrando, en ISO. Null
@@ -85,6 +88,27 @@ const EMPTY: DashboardData = {
   ventas: [],
 };
 
+const FETCHERS = {
+  campos: fetchCampos,
+  campaniasOperativas: fetchCampaniasOperativas,
+  campaniasReproductivas: fetchCampaniasReproductivas,
+  circuitos: fetchCircuitos,
+  pariciones: fetchPariciones,
+  lluvias: fetchLluvias,
+  mortandad: fetchMortandad,
+  pastoreo: fetchPastoreo,
+  pastoreoCiclos: fetchPastoreoCiclos,
+  resumenServicio: fetchResumenServicio,
+  compras: fetchCompras,
+  ndvi: fetchNdvi,
+  tactos: fetchTactos,
+  corrales: fetchCorrales,
+  ventas: fetchVentas,
+} satisfies Record<keyof DashboardData, (cliente?: string, signal?: AbortSignal) => Promise<unknown>>;
+const FUENTES = Object.keys(FETCHERS) as Array<keyof DashboardData>;
+const SIN_FUENTES: ReadonlySet<keyof DashboardData> = new Set();
+const LIMITE_ACTUALIZACION_MS = 18_000;
+
 export function useDashboardData(
   cacheScope: string,
   clienteId?: string,
@@ -93,6 +117,7 @@ export function useDashboardData(
 ): UseDataResult {
   const [data, setData] = useState<DashboardData | null>(null);
   const [dataScope, setDataScope] = useState<string | null>(null);
+  const [fuentesListas, setFuentesListas] = useState<ReadonlySet<keyof DashboardData>>(SIN_FUENTES);
   const scopeActual = `${cacheScope}|${clienteId ?? ''}|${enabled ? '1' : '0'}`;
   const coincideScope = dataScope === scopeActual;
   const [loading, setLoading] = useState(true);
@@ -102,199 +127,113 @@ export function useDashboardData(
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const refresh = useCallback(() => setNonce(n => n + 1), []);
-  const ultimoScope = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const mismoScope = ultimoScope.current === scopeActual;
-    const revalidacionSilenciosa = nonce > 0 && mismoScope && coincideScope && data !== null;
-    ultimoScope.current = scopeActual;
+    const control = new AbortController();
 
-    // Un super-admin todavía sin tenant elegido no debe consultar "todo".
-    // Esperamos a tener un cliente explícito antes de tocar cache o Supabase.
     if (!enabled) {
       setAdminClienteRequestScope(null);
       setData(null);
-      setLoading(true);
+      setFuentesListas(SIN_FUENTES);
+      setLoading(false);
       setError(null);
       setOffline(false);
       setCachedAt(null);
       setLastUpdatedAt(null);
-      return () => { cancelled = true; };
+      return;
     }
-
-    // Debe definirse antes de crear cualquiera de las consultas paralelas.
-    // Para usuarios normales clienteId es undefined y la RLS usa el tenant del
-    // JWT. Para super-admins identifica el único tenant elegido en el selector.
     setAdminClienteRequestScope(clienteId ?? null);
 
-    (async () => {
-      // ESTRATEGIA "stale-while-revalidate":
-      //   1. Intentamos leer el cache de IndexedDB INMEDIATAMENTE.
-      //      Si hay, mostramos esa data mientras validamos en segundo plano,
-      //      pero no la marcamos como offline: todavía no probamos la red.
-      //   2. En paralelo intentamos fetchear de Supabase.
-      //   3. Si el fetch funciona → reemplazamos con data fresca y
-      //      borramos el flag offline. También guardamos el nuevo
-      //      cache en IndexedDB para la próxima vez.
-      //   4. Si el fetch falla (sin internet, Supabase caído) →
-      //      mantenemos la data del cache y mostramos error solo si
-      //      tampoco había cache (= primer load del usuario sin red).
-      // Al cambiar de tenant limpiamos primero la data anterior. Así nunca se
-      // muestran durante unos milisegundos métricas del cliente previo bajo el
-      // nombre del nuevo cliente.
-      // En la carga inicial o al cambiar de cliente limpiamos la pantalla.
-      // En una revalidación solicitada con el botón Refrescar mantenemos los
-      // datos visibles y actualizamos silenciosamente. Recuperar el foco del
-      // navegador no dispara ningún fetch ni modifica filtros.
-      if (!revalidacionSilenciosa) {
-        setData(null);
-        setLoading(true);
-        setCachedAt(null);
-        setLastUpdatedAt(null);
-      }
-      setError(null);
-      setOffline(false);
+    // Solo conservar respuestas anteriores del mismo usuario y cliente.
+    // Las cuentas con acceso asignado nunca leen ni graban IndexedDB.
+    const baseline = coincideScope ? data : null;
+    let fresh = { ...(baseline ?? EMPTY) };
+    const disponibles = new Set(baseline ? fuentesListas : []);
+    const exitos = new Set<keyof DashboardData>();
+    const fallas: string[] = [];
+    let terminado = false;
+    let cacheRestaurado = false;
+    setLoading(true);
+    setError(null);
+    setOffline(false);
+    if (!baseline) {
+      setData(null);
+      setFuentesListas(SIN_FUENTES);
+      setCachedAt(null);
+      setLastUpdatedAt(null);
+    }
 
-      // 1. Cache primero — pintamos pantalla rápido aunque sea con data vieja.
-      const cached = revalidacionSilenciosa || !permiteCacheOffline ? null : await loadCache(cacheScope);
+    const pintar = () => {
       if (cancelled) return;
-      if (cached) {
-        setDataScope(scopeActual);
-        setData(cached.data);
-        setOffline(false);
+      setDataScope(scopeActual);
+      setFuentesListas(new Set(disponibles));
+      setData({ ...fresh });
+    };
+
+    // Abrir IndexedDB no frena la red. Nunca pisamos una respuesta fresca
+    // con datos que llegaron tarde del disco.
+    if (!baseline && permiteCacheOffline) {
+      void loadCache(cacheScope).then(cached => {
+        if (!cached || cancelled || terminado || exitos.size > 0) return;
+        cacheRestaurado = true;
+        fresh = { ...cached.data };
+        FUENTES.forEach(fuente => disponibles.add(fuente));
         setCachedAt(cached.savedAt);
         setLastUpdatedAt(cached.savedAt);
-        // Conservamos loading=true: la pantalla puede mostrar el cache, pero
-        // debe dejar claro que todavía está revalidando contra Supabase.
-      }
+        pintar();
+      });
+    }
 
-      // 2-4. Fetch online en paralelo.
-      //
-      // Importante: un módulo auxiliar no puede congelar todo el dashboard.
-      // Antes usábamos Promise.all; si, por ejemplo, fallaba NDVI, se
-      // descartaban también Campos y Pariciones aunque hubieran respondido
-      // bien. El usuario terminaba viendo un stock viejo y el cartel genérico
-      // "Sin conexión" aun con Wi‑Fi. Con allSettled aplicamos cada respuesta
-      // exitosa y solo conservamos el snapshot del módulo que falló.
+    const timeout = setTimeout(() => {
+      control.abort(new Error('La consulta tardó demasiado.'));
+    }, LIMITE_ACTUALIZACION_MS);
+
+    // Actualizamos cada fuente al llegar. El límite común también libera
+    // "Actualizar" si una consulta no devolvió ningún resultado.
+    void Promise.all(FUENTES.map(async fuente => {
       try {
-        const moduleNames: Array<keyof DashboardData> = [
-          'campos',
-          'campaniasOperativas',
-          'campaniasReproductivas',
-          'circuitos',
-          'pariciones',
-          'lluvias',
-          'mortandad',
-          'pastoreo',
-          'pastoreoCiclos',
-          'resumenServicio',
-          'compras',
-          'ndvi',
-          'tactos',
-          'corrales',
-          'ventas',
-        ];
-        const results = await Promise.allSettled([
-          fetchCampos(clienteId),
-          fetchCampaniasOperativas(clienteId),
-          fetchCampaniasReproductivas(clienteId),
-          fetchCircuitos(clienteId),
-          fetchPariciones(clienteId),
-          fetchLluvias(clienteId),
-          fetchMortandad(clienteId),
-          fetchPastoreo(clienteId),
-          fetchPastoreoCiclos(clienteId),
-          fetchResumenServicio(clienteId),
-          fetchCompras(clienteId),
-          fetchNdvi(clienteId),
-          fetchTactos(clienteId),
-          fetchCorrales(clienteId),
-          fetchVentas(clienteId),
-        ]);
+        const resultado = await esperarConsultaDashboard<unknown>(FETCHERS[fuente](clienteId, control.signal), control.signal);
         if (cancelled) return;
-
-        const baseline = cached?.data ?? (permiteCacheOffline && coincideScope ? data : null) ?? EMPTY;
-        const fresh: DashboardData = { ...baseline };
-        const failed: string[] = [];
-        results.forEach((result, index) => {
-          const moduleName = moduleNames[index];
-          if (result.status === 'fulfilled') {
-            // Cada loader ocupa la misma posición que su clave. La asignación
-            // es segura aunque TS no pueda conservar esa relación en el loop.
-            (fresh[moduleName] as unknown) = result.value;
-          } else {
-            const reason = result.reason instanceof Error
-              ? result.reason.message
-              : String(result.reason ?? 'error desconocido');
-            failed.push(`${moduleName}: ${reason}`);
-          }
-        });
-
-        const successCount = results.length - failed.length;
-        if (successCount === 0) {
-          throw new Error(failed[0] ?? 'No respondió ningún módulo del servidor');
-        }
-
-        setDataScope(scopeActual);
-        setData(fresh);
-        setOffline(false);
-
-        const criticalModules = new Set<keyof DashboardData>([
-          'campos',
-          'campaniasOperativas',
-          'campaniasReproductivas',
-          'pariciones',
-        ]);
-        const criticalFailed = results.some((result, index) =>
-          result.status === 'rejected' && criticalModules.has(moduleNames[index]),
-        );
-
-        if (criticalFailed) {
-          // No afirmamos que el stock/eventos estén confirmados si falló una
-          // fuente central. Dejamos visible el snapshot y el motivo real.
-          setError(`No se pudieron confirmar los datos principales. ${failed.join(' · ')}`);
-        } else {
-          const updatedAt = new Date().toISOString();
-          setCachedAt(null);
-          setLastUpdatedAt(updatedAt);
-          setError(failed.length > 0
-            ? `Se actualizaron los datos principales, pero fallaron algunos módulos: ${failed.join(' · ')}`
-            : null);
-          // Guardar para la próxima vez — fire & forget.
-          if (permiteCacheOffline) void saveCache(fresh, cacheScope);
-        }
-      } catch (err: any) {
+        (fresh[fuente] as unknown) = resultado;
+        exitos.add(fuente);
+        disponibles.add(fuente);
+        pintar();
+      } catch (e) {
         if (cancelled) return;
-        // El fetch online falló. Hay 2 sub-casos:
-        //   - Había cache y no hay red → lo conservamos y marcamos offline.
-        //   - Hay red pero falló el servidor/permisos → mostramos el motivo
-        //     real; no culpamos a la conexión del usuario.
-        if (cached || revalidacionSilenciosa) {
-          if (navigator.onLine === false) {
-            setOffline(true);
-          } else {
-            setOffline(false);
-            setError(err?.message ?? 'No se pudo actualizar el dashboard');
-          }
-        } else if (!revalidacionSilenciosa) {
-          setError(err?.message ?? 'Error desconocido cargando datos');
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
+        const motivo = e instanceof Error ? e.message : String(e);
+        fallas.push(`${fuente}: ${motivo}`);
       }
-    })();
+    })).then(() => {
+      terminado = true;
+      clearTimeout(timeout);
+      if (cancelled) return;
+      if (fallas.length === 0) {
+        setCachedAt(null);
+        setLastUpdatedAt(new Date().toISOString());
+        if (permiteCacheOffline) void saveCache(fresh, cacheScope);
+      } else if (exitos.size === 0 && (baseline || cacheRestaurado) && navigator.onLine === false) {
+        setOffline(true);
+      } else {
+        setError(fallas.join(' · '));
+      }
+      setLoading(false);
+    });
 
-    return () => { cancelled = true; };
-  // `data` se usa únicamente para decidir si el refresh puede ser silencioso.
-  // No se incluye como dependencia: la propia carga actualiza `data` y volvería
-  // a disparar el fetch en un bucle.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+      control.abort();
+    };
+    // data y fuentesListas son el snapshot del scope al iniciar la consulta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nonce, cacheScope, clienteId, enabled, scopeActual, permiteCacheOffline]);
 
   return {
     data: coincideScope ? data : null,
-    loading: loading || (!coincideScope && !error),
+    fuentesListas: coincideScope ? fuentesListas : SIN_FUENTES,
+    cargaCompleta: coincideScope && fuentesListas.size === FUENTES.length && !error && !loading,
+    loading: enabled && (loading || (!coincideScope && !error)),
     error,
     offline: coincideScope && offline,
     cachedAt: coincideScope ? cachedAt : null,
@@ -303,5 +242,4 @@ export function useDashboardData(
   };
 }
 
-// Default vacío para que las pages no tengan que chequear null.
 export { EMPTY as EMPTY_DATA };

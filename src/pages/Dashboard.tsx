@@ -4,7 +4,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { DownloadIcon, LogOutIcon, RefreshCwIcon, ShieldIcon } from 'lucide-react';
-import { useDashboardData, EMPTY_DATA } from '@/data/useData';
+import { useDashboardData, EMPTY_DATA, type DashboardData } from '@/data/useData';
 import { useAuth, type ClienteLecturaDashboard } from '@/lib/auth';
 import { useSuperAdminStatus } from '@/lib/billing';
 import { dashboardModulesFor, ModuleTabs, type ModuleKey } from '@/components/ModuleTabs';
@@ -44,6 +44,18 @@ import {
 } from '@/lib/campanias';
 
 type View = 'modules' | 'billing' | 'admin';
+
+const FUENTES_POR_MODULO: Record<ModuleKey, Array<keyof DashboardData>> = {
+  pariciones: ['campos', 'campaniasOperativas', 'campaniasReproductivas', 'pariciones', 'resumenServicio', 'tactos', 'mortandad'],
+  lluvias: ['campos', 'campaniasOperativas', 'lluvias'],
+  mortandad: ['campos', 'campaniasOperativas', 'mortandad', 'pariciones'],
+  pastoreo: ['campos', 'campaniasOperativas', 'circuitos', 'pastoreo', 'pastoreoCiclos', 'corrales', 'mortandad'],
+  compras: ['campos', 'campaniasOperativas', 'compras'],
+  ventas: ['campos', 'campaniasOperativas', 'ventas'],
+  prenez: ['campaniasOperativas', 'campaniasReproductivas', 'tactos'],
+  ndvi: ['campos', 'campaniasOperativas', 'ndvi'],
+  tareas: [],
+};
 
 export function Dashboard() {
   const { user, signOut, clientesLecturaDashboard, clientesAdminAsignados } = useAuth();
@@ -161,12 +173,18 @@ export function Dashboard() {
   const dashboardEnabled = puedeElegirCliente ? Boolean(dataClienteId) : adminStatus === false;
   const cacheTenant = puedeElegirCliente ? (clienteSeleccionadoId ?? 'seleccionando') : clienteClaim;
   const cacheScope = `${user?.id ?? 'sin-sesion'}:${cacheTenant}`;
-  const { data, loading, error, refresh, offline, cachedAt, lastUpdatedAt } = useDashboardData(
+  const { data, loading, error, refresh, offline, cachedAt, lastUpdatedAt, fuentesListas, cargaCompleta } = useDashboardData(
     cacheScope,
     dataClienteId,
     dashboardEnabled,
     !alcanceAsignado,
   );
+  const propsPanel = (key: ModuleKey) => ({
+    active: modulo === key,
+    listo: FUENTES_POR_MODULO[key].every(fuente => fuentesListas.has(fuente)),
+    loading,
+    onRetry: refresh,
+  });
   // Recuperar el foco del navegador NO dispara una sincronización. Los datos
   // se consultan al abrir/cambiar cliente o al usar el botón de actualizar.
   // Inicializamos el state leyendo la URL actual — así si el operario
@@ -300,7 +318,7 @@ export function Dashboard() {
   }, [campaniaSeleccionada, d, reproductivaSeleccionada.id, reproductivaSeleccionada.servicioAnio]);
 
   const exportarExcel = async () => {
-    if (exportandoExcel) return;
+    if (exportandoExcel || !cargaCompleta) return;
     setExportandoExcel(true);
     setExportError(null);
     try {
@@ -376,9 +394,9 @@ export function Dashboard() {
             )}
             <button
               onClick={refresh}
-              disabled={loading}
+              disabled={!dashboardEnabled}
               className="p-2 rounded-lg text-white/70 hover:text-white hover:bg-white/5 transition disabled:opacity-40"
-              title="Refrescar datos"
+              title={loading ? "Reiniciar actualización" : "Refrescar datos"}
             >
               <RefreshCwIcon size={18} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -443,22 +461,22 @@ export function Dashboard() {
       )}
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {data && lastUpdatedAt && modulo !== 'tareas' && (
+        {data && (loading || lastUpdatedAt) && modulo !== 'tareas' && (
           <div className="flex flex-wrap items-center justify-end gap-3 text-xs text-asfion-muted">
             {loading && !offline && (
               <span className="font-semibold text-asfion-orange">Actualizando datos…</span>
             )}
-            <span>
+            {lastUpdatedAt && <span>
               Última actualización confirmada:{' '}
               <strong className="font-semibold tabular-nums text-asfion-navyDeep">
                 {formatCachedAt(lastUpdatedAt)}
               </strong>
-            </span>
-            {view === 'modules' && (
+            </span>}
+            {view === 'modules' && lastUpdatedAt && (
               <button
                 type="button"
                 onClick={exportarExcel}
-                disabled={exportandoExcel || loading}
+                disabled={exportandoExcel || !cargaCompleta}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-asfion-orange/40 bg-white px-3 py-1.5 font-bold text-asfion-navyDeep hover:bg-asfion-orangeSoft/30 disabled:opacity-50"
               >
                 <DownloadIcon size={14} />
@@ -526,7 +544,7 @@ export function Dashboard() {
         {view === 'modules' && data && moduloHabilitado && (
           <>
             {modulosDashboard.includes('pariciones') && (
-              <ModulePane active={modulo === 'pariciones'}>
+              <ModulePane {...propsPanel('pariciones')}>
                 <ParicionesPage
                   key={campaniaSeleccionada.id}
                   pariciones={scoped.pariciones}
@@ -539,12 +557,12 @@ export function Dashboard() {
               </ModulePane>
             )}
             {modulosDashboard.includes('lluvias') && (
-              <ModulePane active={modulo === 'lluvias'}>
+              <ModulePane {...propsPanel('lluvias')}>
                 <LluviasPage key={campaniaSeleccionada.id} lluvias={scoped.lluvias} campos={d.campos} />
               </ModulePane>
             )}
             {modulosDashboard.includes('mortandad') && (
-              <ModulePane active={modulo === 'mortandad'}>
+              <ModulePane {...propsPanel('mortandad')}>
                 <MortandadPage
                   key={campaniaSeleccionada.id}
                   mortandad={scoped.mortandad}
@@ -554,7 +572,7 @@ export function Dashboard() {
               </ModulePane>
             )}
             {modulosDashboard.includes('pastoreo') && (
-              <ModulePane active={modulo === 'pastoreo'}>
+              <ModulePane {...propsPanel('pastoreo')}>
                 <PastoreoModule
                   key={campaniaSeleccionada.id}
                   pastoreo={scoped.pastoreo}
@@ -567,27 +585,27 @@ export function Dashboard() {
               </ModulePane>
             )}
             {modulosDashboard.includes('compras') && (
-              <ModulePane active={modulo === 'compras'}>
+              <ModulePane {...propsPanel('compras')}>
                 <ComprasPage key={campaniaSeleccionada.id} compras={scoped.compras} campos={d.campos} />
               </ModulePane>
             )}
             {modulosDashboard.includes('ventas') && (
-              <ModulePane active={modulo === 'ventas'}>
+              <ModulePane {...propsPanel('ventas')}>
                 <VentasPage key={campaniaSeleccionada.id} ventas={scoped.ventas} campos={d.campos} />
               </ModulePane>
             )}
             {modulosDashboard.includes('prenez') && (
-              <ModulePane active={modulo === 'prenez'}>
+              <ModulePane {...propsPanel('prenez')}>
                 <PrenezPage key={campaniaSeleccionada.id} tactos={scoped.tactos} />
               </ModulePane>
             )}
             {modulosDashboard.includes('ndvi') && (
-              <ModulePane active={modulo === 'ndvi'}>
+              <ModulePane {...propsPanel('ndvi')}>
                 <NdviPage key={campaniaSeleccionada.id} mediciones={scoped.ndvi} campos={d.campos.map(c => c.nombre)} />
               </ModulePane>
             )}
             {modulosDashboard.includes('tareas') && (
-              <ModulePane active={modulo === 'tareas'}>
+              <ModulePane {...propsPanel('tareas')}>
                 <TareasPage
                   active={modulo === 'tareas'}
                   clienteId={dataClienteId}
@@ -607,10 +625,21 @@ export function Dashboard() {
   );
 }
 
-function ModulePane({ active, children }: { active: boolean; children: React.ReactNode }) {
+function ModulePane({ active, listo, loading, onRetry, children }: {
+  active: boolean;
+  listo: boolean;
+  loading: boolean;
+  onRetry: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <section className={active ? 'block' : 'hidden'} aria-hidden={!active}>
-      {children}
+      {listo ? children : (
+        <div className="rounded-xl border border-asfion-borderSoft bg-white p-5 text-sm" role="status">
+          {loading ? 'Cargando datos de este módulo…' : 'No se pudieron confirmar los datos de este módulo.'}
+          {!loading && <button className="ml-3 font-semibold underline" onClick={onRetry}>Reintentar</button>}
+        </div>
+      )}
     </section>
   );
 }

@@ -89,8 +89,12 @@ export function useDashboardData(
   cacheScope: string,
   clienteId?: string,
   enabled = true,
+  permiteCacheOffline = true,
 ): UseDataResult {
   const [data, setData] = useState<DashboardData | null>(null);
+  const [dataScope, setDataScope] = useState<string | null>(null);
+  const scopeActual = `${cacheScope}|${clienteId ?? ''}|${enabled ? '1' : '0'}`;
+  const coincideScope = dataScope === scopeActual;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -102,9 +106,8 @@ export function useDashboardData(
 
   useEffect(() => {
     let cancelled = false;
-    const scopeActual = `${cacheScope}|${clienteId ?? ''}|${enabled ? '1' : '0'}`;
     const mismoScope = ultimoScope.current === scopeActual;
-    const revalidacionSilenciosa = nonce > 0 && mismoScope && data !== null;
+    const revalidacionSilenciosa = nonce > 0 && mismoScope && coincideScope && data !== null;
     ultimoScope.current = scopeActual;
 
     // Un super-admin todavía sin tenant elegido no debe consultar "todo".
@@ -154,8 +157,10 @@ export function useDashboardData(
       setOffline(false);
 
       // 1. Cache primero — pintamos pantalla rápido aunque sea con data vieja.
-      const cached = revalidacionSilenciosa ? null : await loadCache(cacheScope);
-      if (!cancelled && cached) {
+      const cached = revalidacionSilenciosa || !permiteCacheOffline ? null : await loadCache(cacheScope);
+      if (cancelled) return;
+      if (cached) {
+        setDataScope(scopeActual);
         setData(cached.data);
         setOffline(false);
         setCachedAt(cached.savedAt);
@@ -209,7 +214,7 @@ export function useDashboardData(
         ]);
         if (cancelled) return;
 
-        const baseline = cached?.data ?? data ?? EMPTY;
+        const baseline = cached?.data ?? (permiteCacheOffline && coincideScope ? data : null) ?? EMPTY;
         const fresh: DashboardData = { ...baseline };
         const failed: string[] = [];
         results.forEach((result, index) => {
@@ -231,6 +236,7 @@ export function useDashboardData(
           throw new Error(failed[0] ?? 'No respondió ningún módulo del servidor');
         }
 
+        setDataScope(scopeActual);
         setData(fresh);
         setOffline(false);
 
@@ -256,7 +262,7 @@ export function useDashboardData(
             ? `Se actualizaron los datos principales, pero fallaron algunos módulos: ${failed.join(' · ')}`
             : null);
           // Guardar para la próxima vez — fire & forget.
-          void saveCache(fresh, cacheScope);
+          if (permiteCacheOffline) void saveCache(fresh, cacheScope);
         }
       } catch (err: any) {
         if (cancelled) return;
@@ -284,15 +290,15 @@ export function useDashboardData(
   // No se incluye como dependencia: la propia carga actualiza `data` y volvería
   // a disparar el fetch en un bucle.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nonce, cacheScope, clienteId, enabled]);
+  }, [nonce, cacheScope, clienteId, enabled, scopeActual, permiteCacheOffline]);
 
   return {
-    data,
-    loading,
+    data: coincideScope ? data : null,
+    loading: loading || (!coincideScope && !error),
     error,
-    offline,
-    cachedAt,
-    lastUpdatedAt,
+    offline: coincideScope && offline,
+    cachedAt: coincideScope ? cachedAt : null,
+    lastUpdatedAt: coincideScope ? lastUpdatedAt : null,
     refresh,
   };
 }

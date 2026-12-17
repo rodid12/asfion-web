@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { DownloadIcon, LogOutIcon, RefreshCwIcon, ShieldIcon } from 'lucide-react';
 import { useDashboardData, EMPTY_DATA } from '@/data/useData';
-import { useAuth } from '@/lib/auth';
+import { useAuth, type ClienteLecturaDashboard } from '@/lib/auth';
 import { useSuperAdminStatus } from '@/lib/billing';
 import { dashboardModulesFor, ModuleTabs, type ModuleKey } from '@/components/ModuleTabs';
 import { ClienteScopeSelector } from '@/components/ClienteScopeSelector';
@@ -28,7 +28,7 @@ import { BillingAdminPage } from './BillingAdminPage';
 import { Logo } from '@/components/Logo';
 import { ClientesAdminPage } from './ClientesAdminPage';
 import { UsersIcon } from 'lucide-react';
-import { adminListClientes, type ClienteAdminRow } from '@/data/admin';
+import { adminListClientes } from '@/data/admin';
 import { DEFAULT_CLIENT_MODULES, fetchOwnClientModules } from '@/data/clientModules';
 import { CampaniaOperativaBar } from '@/components/CampaniaOperativaBar';
 import { exportDashboardWorkbook } from '@/lib/exportWorkbook';
@@ -46,15 +46,17 @@ import {
 type View = 'modules' | 'billing' | 'admin';
 
 export function Dashboard() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, clientesLecturaDashboard } = useAuth();
+  const lecturaLimitada = clientesLecturaDashboard.length > 0;
   // El claim sirve como namespace para usuarios normales. Los super-admins
   // eligen un tenant explícito más abajo; jamás consultan todos a la vez.
   const clienteClaim = String(
     user?.app_metadata?.cliente_id ?? user?.user_metadata?.cliente_id ?? 'sin-cliente',
   );
-  const adminStatus = useSuperAdminStatus(user?.email);
-  const showAdmin = adminStatus === true;
-  const [clientesDisponibles, setClientesDisponibles] = useState<ClienteAdminRow[]>([]);
+  const adminStatus = useSuperAdminStatus(lecturaLimitada ? null : user?.email);
+  const showAdmin = !lecturaLimitada && adminStatus === true;
+  const puedeElegirCliente = showAdmin || lecturaLimitada;
+  const [clientesDisponibles, setClientesDisponibles] = useState<ClienteLecturaDashboard[]>([]);
   const [clienteSeleccionadoId, setClienteSeleccionadoId] = useState<string | null>(null);
   const [clientesLoading, setClientesLoading] = useState(false);
   const [clientesError, setClientesError] = useState<string | null>(null);
@@ -64,11 +66,10 @@ export function Dashboard() {
   const [exportandoExcel, setExportandoExcel] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  // Carga el catálogo de tenants únicamente para dueños/super-admins. La
-  // prioridad inicial es: URL compartida → selección anterior → claim del JWT
-  // → Ganaderas → primer cliente disponible.
+  // El selector usa el catálogo global solo para superadmins. Para un lector
+  // usa exclusivamente los clientes autorizados por Supabase durante el login.
   useEffect(() => {
-    if (adminStatus !== true) {
+    if (!puedeElegirCliente) {
       if (adminStatus === false) {
         setClientesDisponibles([]);
         setClienteSeleccionadoId(null);
@@ -81,8 +82,12 @@ export function Dashboard() {
     setClientesLoading(true);
     setClientesError(null);
 
-    adminListClientes()
-      .then(clientes => {
+    const asignados = lecturaLimitada
+      ? Promise.resolve(clientesLecturaDashboard)
+      : adminListClientes().then(clientes => clientes.map(c => ({
+        id: c.id, nombre: c.nombre, modulos_habilitados: c.modulos_habilitados ?? ['pariciones'],
+      })));
+    asignados.then(clientes => {
         if (cancelado) return;
         setClientesDisponibles(clientes);
         const ids = new Set(clientes.map(cliente => cliente.id));
@@ -110,13 +115,13 @@ export function Dashboard() {
       });
 
     return () => { cancelado = true; };
-  }, [adminStatus, clienteClaim, clientesNonce, user?.email]);
+  }, [adminStatus, clienteClaim, clientesNonce, user?.email, puedeElegirCliente, lecturaLimitada, clientesLecturaDashboard]);
 
   // Para usuarios normales la propia RLS de `clientes` devuelve un único row.
   // Conservamos la última configuración en localStorage para que el dashboard
   // offline no vuelva a mostrar módulos que el cliente ya no tiene habilitados.
   useEffect(() => {
-    if (adminStatus !== false) {
+    if (lecturaLimitada || adminStatus !== false) {
       setModulosUsuario(null);
       return;
     }
@@ -139,7 +144,7 @@ export function Dashboard() {
       });
 
     return () => { cancelado = true; };
-  }, [adminStatus, user?.email]);
+  }, [adminStatus, user?.email, lecturaLimitada]);
 
   const cambiarCliente = (clienteId: string) => {
     if (!clientesDisponibles.some(cliente => cliente.id === clienteId)) return;
@@ -150,14 +155,15 @@ export function Dashboard() {
 
   // Usuario + tenant forman el namespace del cache offline. Para un
   // super-admin el scope seleccionado también viaja en TODAS las queries.
-  const dataClienteId = showAdmin ? (clienteSeleccionadoId ?? undefined) : undefined;
-  const dashboardEnabled = adminStatus === false || (showAdmin && Boolean(clienteSeleccionadoId));
-  const cacheTenant = showAdmin ? (clienteSeleccionadoId ?? 'seleccionando') : clienteClaim;
+  const dataClienteId = puedeElegirCliente ? (clienteSeleccionadoId ?? undefined) : undefined;
+  const dashboardEnabled = puedeElegirCliente ? Boolean(dataClienteId) : adminStatus === false;
+  const cacheTenant = puedeElegirCliente ? (clienteSeleccionadoId ?? 'seleccionando') : clienteClaim;
   const cacheScope = `${user?.id ?? 'sin-sesion'}:${cacheTenant}`;
   const { data, loading, error, refresh, offline, cachedAt, lastUpdatedAt } = useDashboardData(
     cacheScope,
     dataClienteId,
     dashboardEnabled,
+    !lecturaLimitada,
   );
   // Recuperar el foco del navegador NO dispara una sincronización. Los datos
   // se consultan al abrir/cambiar cliente o al usar el botón de actualizar.
@@ -166,14 +172,16 @@ export function Dashboard() {
   // módulo que estaba. Default: pariciones (también para "/").
   const initial = parseCurrentPath();
   const [modulo, setModulo] = useState<ModuleKey>(initial.modulo);
-  const [view, setView] = useState<View>(initial.view);
+  const [viewElegida, setView] = useState<View>(initial.view);
+  const view: View = lecturaLimitada ? 'modules' : viewElegida;
   const modulosConfigurados = useMemo(() => {
-    if (showAdmin) {
-      return clientesDisponibles.find(cliente => cliente.id === clienteSeleccionadoId)
+    if (puedeElegirCliente) {
+      const modulos = clientesDisponibles.find(cliente => cliente.id === clienteSeleccionadoId)
         ?.modulos_habilitados ?? ['pariciones'];
+      return lecturaLimitada ? modulos.filter(m => m !== 'tareas') : modulos;
     }
     return modulosUsuario ?? [...DEFAULT_CLIENT_MODULES];
-  }, [clientesDisponibles, clienteSeleccionadoId, modulosUsuario, showAdmin]);
+  }, [clientesDisponibles, clienteSeleccionadoId, modulosUsuario, puedeElegirCliente, lecturaLimitada]);
   const modulosDashboard = useMemo(() => {
     const mapped = dashboardModulesFor(modulosConfigurados);
     return mapped.length > 0 ? mapped : (['pariciones'] as ModuleKey[]);
@@ -183,7 +191,7 @@ export function Dashboard() {
   // estado transitorio parecía una configuración de "solo Pariciones" y el
   // efecto de fallback pisaba la pestaña elegida. Esperamos la configuración
   // real antes de decidir si el módulo actual está habilitado.
-  const configuracionModulosLista = adminStatus === true
+  const configuracionModulosLista = puedeElegirCliente
     ? !clientesLoading && clientesDisponibles.length > 0 && Boolean(clienteSeleccionadoId)
     : adminStatus === false && modulosUsuario !== null;
   const moduloHabilitado = modulosDashboard.includes(modulo);
@@ -294,7 +302,7 @@ export function Dashboard() {
     setExportandoExcel(true);
     setExportError(null);
     try {
-      const clienteNombre = showAdmin
+      const clienteNombre = puedeElegirCliente
         ? (clientesDisponibles.find(c => c.id === clienteSeleccionadoId)?.nombre ?? cacheTenant)
         : cacheTenant;
       await exportDashboardWorkbook({
@@ -400,10 +408,10 @@ export function Dashboard() {
         </div>
       </header>
 
-      {/* Selector global de tenant. Solo aparece para super-administradores y
-          nunca ofrece una vista "Todos", para impedir KPIs mezclados. */}
-      {showAdmin && view === 'modules' && (
+      {/* Un solo cliente por vez: global para superadmin, limitado para lector. */}
+      {puedeElegirCliente && view === 'modules' && (
         <ClienteScopeSelector
+          soloLectura={lecturaLimitada}
           clientes={clientesDisponibles.map(cliente => ({ id: cliente.id, nombre: cliente.nombre }))}
           clienteId={clienteSeleccionadoId}
           loading={clientesLoading}

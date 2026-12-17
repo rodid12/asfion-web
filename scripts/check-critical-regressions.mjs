@@ -40,8 +40,10 @@ const checks = [
     ok: /setAdminClienteRequestScope\(clienteId \?\? null\)/.test(data) &&
       /setData\(null\)[\s\S]*loadCache\(cacheScope\)/.test(data) &&
       /const refresh = useCallback/.test(data) &&
-      /revalidacionSilenciosa = nonce > 0 && mismoScope && data !== null/.test(data) &&
-      /revalidacionSilenciosa \? null : await loadCache/.test(data),
+      /revalidacionSilenciosa = nonce > 0 && mismoScope && coincideScope && data !== null/.test(data) &&
+       /revalidacionSilenciosa \|\| !permiteCacheOffline \? null : await loadCache/.test(data) &&
+      /data: coincideScope \? data : null/.test(data) &&
+      /const baseline = cached\?\.data \?\? \(permiteCacheOffline && coincideScope \? data : null\)/.test(data),
     message: 'El cambio de cliente puede volver a mostrar datos del tenant anterior.',
   },
   {

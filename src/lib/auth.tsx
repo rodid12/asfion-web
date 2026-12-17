@@ -10,7 +10,16 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
+export interface ClienteLecturaDashboard {
+  id: string;
+  nombre: string;
+  modulos_habilitados: string[];
+}
+
+const SIN_CLIENTES_LECTURA: ClienteLecturaDashboard[] = [];
+
 interface AuthState {
+  clientesLecturaDashboard: ClienteLecturaDashboard[];
   user: User | null;
   session: Session | null;
   loading: boolean;
@@ -24,6 +33,8 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
+  const [clientesLecturaDashboard, setClientesLecturaDashboard] =
+    useState<ClienteLecturaDashboard[]>(SIN_CLIENTES_LECTURA);
   const [candidateSession, setCandidateSession] = useState<Session | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -39,9 +50,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => { sub.subscription.unsubscribe(); };
   }, []);
 
-  // Google autentica la identidad, pero la autorización sigue estando en la
-  // tabla `usuarios`. No exponemos el Dashboard hasta comprobar que el email
-  // pertenece a un tenant; una cuenta Google ajena queda deslogueada.
+  // Google autentica la identidad. Autorizamos un perfil normal de usuarios
+  // o, sin un perfil de app, la membresía de consulta devuelta por Supabase.
   useEffect(() => {
     if (candidateSession === undefined) return;
     let cancelled = false;
@@ -51,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!candidateSession?.user.email) {
         if (!cancelled) {
           setSession(null);
+          setClientesLecturaDashboard(SIN_CLIENTES_LECTURA);
           setLoading(false);
         }
         return;
@@ -64,7 +75,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         .maybeSingle();
 
       if (cancelled) return;
-      if (error || !data) {
+      let clientesLectura = SIN_CLIENTES_LECTURA;
+      if (!error && !data) {
+        const lectura = await supabase.rpc('dashboard_clientes_lectura');
+        if (cancelled) return;
+        if (!lectura.error && Array.isArray(lectura.data)) {
+          clientesLectura = lectura.data as ClienteLecturaDashboard[];
+        }
+      }
+      if (error || (!data && !clientesLectura.length)) {
+        setClientesLecturaDashboard(SIN_CLIENTES_LECTURA);
         setSession(null);
         setAccessError(`La cuenta ${email} no está autorizada para usar ASFION.`);
         setLoading(false);
@@ -73,6 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setAccessError(null);
+      setClientesLecturaDashboard(clientesLectura);
       setSession(candidateSession);
       setLoading(false);
     };
@@ -107,6 +128,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const value: AuthState = {
+    clientesLecturaDashboard,
     user: session?.user ?? null,
     session,
     loading,

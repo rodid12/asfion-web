@@ -8,6 +8,7 @@ export interface ClienteScopeOption {
 
 interface Props {
   clientes: ClienteScopeOption[];
+  soloLectura?: boolean;
   clienteId: string | null;
   loading: boolean;
   error?: string | null;
@@ -16,7 +17,7 @@ interface Props {
 }
 
 /**
- * Barra de contexto exclusiva para super-administradores.
+ * Barra de contexto para super-administradores y lectores multi-cliente.
  *
  * No es un filtro visual más: define el tenant de TODAS las consultas del
  * dashboard. Por eso nunca ofrece "Todos" — mezclar clientes en KPIs sería
@@ -24,6 +25,7 @@ interface Props {
  */
 export function ClienteScopeSelector({
   clientes,
+  soloLectura = false,
   clienteId,
   loading,
   error,
@@ -39,7 +41,7 @@ export function ClienteScopeSelector({
           </span>
           <div className="leading-tight">
             <p className="text-[10px] uppercase tracking-wider font-bold text-asfion-muted">
-              Vista administrativa
+              {soloLectura ? 'Solo lectura' : 'Vista administrativa'}
             </p>
             <p className="text-xs font-semibold">Viendo solamente</p>
           </div>
